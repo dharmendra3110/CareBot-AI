@@ -9,9 +9,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 COPY requirements.txt requirements-ml.txt ./
 RUN pip install --no-cache-dir -r requirements.txt
 
-# Install the CNN dependency (TensorFlow) for real image detection.
-# Set --build-arg INSTALL_ML=false to skip it and keep the image small
-# (the app then uses the transparent heuristic for image detection).
+# Legacy hook: requirements-ml.txt is now empty (the skin CNN runs via
+# onnxruntime from requirements.txt). Kept so existing build args still work.
 ARG INSTALL_ML=true
 RUN if [ "$INSTALL_ML" = "true" ]; then pip install --no-cache-dir -r requirements-ml.txt; fi
 

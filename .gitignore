@@ -27,3 +27,21 @@ database/uploaded_images/*
 
 # Claude Code local settings
 .claude/settings.local.json
+
+# DDXPlus raw download (~180MB) and processed matrices - regenerate with
+#   python scripts/prepare_ddxplus.py --download
+datasets/ddxplus_raw/
+datasets/ddxplus_processed/*.npz
+# DDXPlus + CareBot extension - regenerate with: python scripts/build_extended_dataset.py
+datasets/carebot_processed/*.npz
+
+# SCIN skin images (~400MB) - regenerate with: python scripts/prepare_scin.py
+datasets/scin_raw/
+datasets/scin_images/
+# Fitzpatrick17k atlas photos (third-party copyright, CC BY-NC-SA labels) - never commit;
+# regenerate with: python scripts/prepare_fitzpatrick.py
+datasets/fitz17k_raw/
+datasets/fitz17k_images/
+# Candidate / backup image models from experiments
+models/image_model_cand_*/
+models/image_model_v1_*/

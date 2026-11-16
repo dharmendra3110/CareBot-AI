@@ -54,8 +54,10 @@ async def image_detect(
         "build — not a medically validated model. It highlights visual features (redness, "
         "texture, pigmentation) but cannot diagnose. Always see a dermatologist to confirm."
         if is_placeholder
-        else "Prediction from a trained CNN model. Still not a substitute for a professional "
-        "diagnosis — see a dermatologist to confirm."
+        else "Prediction from a CNN trained on dermatologist-labeled smartphone photos (SCIN dataset). "
+        "It recognises a limited set of common skin conditions and can be wrong — it is not a "
+        "diagnosis. See a doctor or dermatologist to confirm, and seek care promptly for any "
+        "spot that is changing, bleeding, or painful."
     )
 
     return ImageDetectResponse(

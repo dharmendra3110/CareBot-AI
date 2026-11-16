@@ -1,29 +1,32 @@
 """
 Image-Based Disease Detection Module (Module 3).
 
-This module runs a transparent, deterministic computer-vision analysis over
-the uploaded photo — extracting dermatology-relevant features (redness /
-erythema, texture / scaliness, pigmentation, spottiness, colour heterogeneity)
-and scoring them across the candidate skin conditions, returning the top-3 with
-softmax confidences plus image-quality warnings so it doesn't give confident
-answers on unusable photos.
+Primary path: a CNN fine-tuned on the SCIN dataset (real smartphone photos of
+skin conditions with dermatologist labels) by scripts/train_image_model.py,
+exported to ONNX and run here with onnxruntime (no PyTorch/TensorFlow needed).
 
-It is still a heuristic, NOT a medically validated classifier. But it is
-"CNN-ready": if a trained Keras model is placed in `models/image_model/`
-(with a `labels.json`), `classify_image()` will automatically use it instead
-of the heuristic. Train one with `scripts/train_image_model.py`.
+Fallback path (only if models/image_model/skin_cnn.onnx is missing): a
+transparent colour/texture heuristic. It is NOT a medical classifier and the
+API marks its results as placeholder.
+
+Both paths also run simple image-quality checks (too dark, overexposed,
+blurry, not obviously skin) and report a warning instead of silently giving
+a confident answer on an unusable photo.
 """
 import io
 import json
+import logging
 from typing import List, Optional
 
 import numpy as np
-from PIL import Image
+from PIL import Image, ImageOps
 
 from app.core.config import settings
 
-# Candidate classes for the heuristic path. A trained CNN can define its own
-# labels via models/image_model/labels.json.
+log = logging.getLogger(__name__)
+
+# Classes of the fallback heuristic only; the CNN's classes come from
+# models/image_model/config.json.
 CLASSES = [
     "Eczema",
     "Psoriasis",
@@ -33,47 +36,68 @@ CLASSES = [
 ]
 
 RECOMMENDATIONS = {
-    "Eczema": "Consider moisturizing regularly and avoiding known irritants. See a dermatologist if it persists or worsens.",
-    "Psoriasis": "Keep the area moisturized and avoid known triggers. A dermatologist can confirm and recommend treatment.",
+    "Eczema": "Moisturize often with a fragrance-free cream, use mild soap, and avoid known irritants. See a doctor or dermatologist if it is widespread, oozing, or not improving.",
+    "Contact Dermatitis": "Identify and avoid what touched the skin (new soaps, cosmetics, jewellery, plants). Cool compresses and a fragrance-free moisturizer can help; see a doctor if it spreads, blisters, or affects the face.",
+    "Urticaria (Hives)": "Hives often settle within hours to days; a non-drowsy antihistamine from a pharmacist may help. Seek emergency care right away if you have lip, tongue or throat swelling or trouble breathing.",
+    "Insect Bite": "Wash the area, apply a cold compress, and avoid scratching. See a doctor if redness spreads, it becomes hot or painful, or you develop fever.",
+    "Folliculitis": "Keep the area clean, avoid shaving or tight clothing over it, and use warm compresses. See a doctor if it spreads, becomes painful, or keeps coming back.",
+    "Psoriasis": "Keep the skin moisturized and note triggers such as stress or infections. A doctor or dermatologist can confirm it and recommend effective treatments.",
+    "Fungal Infection (Tinea)": "Keep the area clean and dry; an over-the-counter antifungal cream used for 2-4 weeks often helps. See a doctor if it spreads, is on the scalp or nails, or doesn't improve.",
     "Fungal Skin Infection": "Keep the area clean and dry. Over-the-counter antifungal treatment may help; see a doctor if it spreads.",
-    "Acne": "Gentle cleansing and non-comedogenic products may help. See a dermatologist for persistent or severe acne.",
+    "Acne": "Wash gently twice a day, use non-comedogenic products, and avoid picking. See a dermatologist for painful, scarring or persistent acne.",
+    "Shingles (Herpes Zoster)": "See a doctor soon - antiviral medicine works best within 3 days of the rash appearing. Seek urgent care if it is near the eye. Keep blisters covered and avoid contact with pregnant women and newborns.",
+    "Cold Sores (Herpes Simplex)": "Cold sores usually heal in 1-2 weeks; antiviral creams from a pharmacist can shorten them. Avoid kissing and sharing cups while sores are present. See a doctor if they are frequent or near the eye.",
+    # Merged classes (current model): look-alike conditions grouped together.
+    "Eczema / Dermatitis": "This looks like eczema or dermatitis (including contact dermatitis from something that touched the skin). Moisturize often with a fragrance-free cream, use mild soap, and avoid likely triggers such as new soaps, cosmetics, jewellery or plants. See a doctor if it is widespread, oozing, blistering, on the face, or not improving.",
+    "Acne / Folliculitis": "This looks like acne or folliculitis (inflamed hair follicles). Wash gently, avoid picking, shaving over it or tight clothing, and use non-comedogenic products; warm compresses can help folliculitis. See a doctor if it is painful, spreading, scarring, or keeps coming back.",
+    "Herpes (Cold Sores / Shingles)": "This looks like a herpes-virus rash: cold sores (usually around the lips) or shingles (a painful band of blisters on one side of the body). See a doctor soon - antiviral medicine works best when started early, especially for shingles. Seek urgent care if it is near the eye. Keep blisters covered and avoid contact with pregnant women and newborns.",
+    "Other Skin Condition": "This doesn't closely match the common conditions this tool recognises. Please have it checked by a doctor or dermatologist, especially if it is changing, painful, bleeding, or spreading.",
     "Likely Normal / Healthy Skin": "No obvious concerning features detected. Continue routine skin care and monitor for changes.",
 }
 
-_WORK_SIZE = 160  # analysis resolution
+# Below this top-1 probability the result is presented as uncertain.
+LOW_CONFIDENCE = 0.35
 
-# --- optional trained-CNN hook -------------------------------------------------
-_cnn = None
-_cnn_labels: Optional[List[str]] = None
+_WORK_SIZE = 160  # heuristic analysis resolution
+
+# --- trained CNN (ONNX) ----------------------------------------------------------
+_cnn = None          # onnxruntime.InferenceSession
+_cnn_cfg: dict = {}
 _cnn_checked = False
 
 
 def _try_load_cnn():
-    """Load a trained Keras model from models/image_model/ if present and
-    TensorFlow is installed. Returns the model, or None to use the heuristic."""
-    global _cnn, _cnn_labels, _cnn_checked
+    """Load models/image_model/skin_cnn.onnx (+ config.json) with onnxruntime.
+    Returns the session, or None to use the heuristic fallback."""
+    global _cnn, _cnn_cfg, _cnn_checked
     if _cnn_checked:
         return _cnn
     _cnn_checked = True
 
     model_dir = settings.MODELS_DIR / "image_model"
-    model_file = model_dir / "model.keras"
-    if not model_file.exists():
+    model_file, cfg_file = model_dir / "skin_cnn.onnx", model_dir / "config.json"
+    if not (model_file.exists() and cfg_file.exists()):
+        log.warning("No trained skin CNN at %s - using the placeholder heuristic.", model_file)
         return None
     try:
-        import tensorflow as tf  # noqa: F401  (only needed if a model exists)
+        import onnxruntime as ort
 
-        _cnn = tf.keras.models.load_model(str(model_file))
-        labels_path = model_dir / "labels.json"
-        _cnn_labels = json.loads(labels_path.read_text()) if labels_path.exists() else CLASSES
+        _cnn_cfg = json.loads(cfg_file.read_text(encoding="utf-8"))
+        _cnn = ort.InferenceSession(str(model_file), providers=["CPUExecutionProvider"])
     except Exception:
-        _cnn = None  # any failure -> fall back to the heuristic silently
+        log.exception("Failed to load the skin CNN - using the placeholder heuristic.")
+        _cnn = None
     return _cnn
+
+
+def _open_image(image_bytes: bytes) -> Image.Image:
+    """Decode and apply the EXIF orientation phones store photos with."""
+    return ImageOps.exif_transpose(Image.open(io.BytesIO(image_bytes))).convert("RGB")
 
 
 # --- feature extraction --------------------------------------------------------
 def _extract_features(image_bytes: bytes) -> dict:
-    img = Image.open(io.BytesIO(image_bytes)).convert("RGB").resize((_WORK_SIZE, _WORK_SIZE))
+    img = _open_image(image_bytes).resize((_WORK_SIZE, _WORK_SIZE))
     rgb = np.asarray(img, dtype=np.float32) / 255.0
     r, g, b = rgb[..., 0], rgb[..., 1], rgb[..., 2]
 
@@ -185,32 +209,56 @@ def _classify_heuristic(image_bytes: bytes) -> dict:
     }
 
 
+def _cnn_input(img: Image.Image) -> np.ndarray:
+    """Same preprocessing as evaluation in scripts/train_image_model.py:
+    resize shorter side -> center crop -> ImageNet normalisation, NCHW."""
+    cfg = _cnn_cfg
+    size, resize = cfg["input_size"], cfg["resize"]
+    # Rounding mirrors torchvision.transforms.Resize(int) / CenterCrop exactly.
+    w, h = img.size
+    if w <= h:
+        new_w, new_h = resize, int(resize * h / w)
+    else:
+        new_w, new_h = int(resize * w / h), resize
+    img = img.resize((new_w, new_h), Image.BILINEAR)
+    left, top = int(round((new_w - size) / 2.0)), int(round((new_h - size) / 2.0))
+    img = img.crop((left, top, left + size, top + size))
+    arr = (np.asarray(img, dtype=np.float32) / 255.0 - np.array(cfg["mean"], dtype=np.float32)) \
+        / np.array(cfg["std"], dtype=np.float32)
+    return arr.transpose(2, 0, 1)[None, ...]
+
+
 def _classify_with_cnn(cnn, image_bytes: bytes) -> dict:
-    img = Image.open(io.BytesIO(image_bytes)).convert("RGB").resize((224, 224))
-    # Raw 0-255 pixels: the trained model (scripts/train_image_model.py) bakes
-    # MobileNetV2 preprocessing into its own graph, so we must NOT rescale here.
-    arr = np.asarray(img, dtype=np.float32)[None, ...]
-    preds = np.asarray(cnn.predict(arr, verbose=0))[0]
-    labels = _cnn_labels or CLASSES
-    predictions = _top3(preds, labels)
+    x = _cnn_input(_open_image(image_bytes))
+    batch = np.concatenate([x, x[..., ::-1]])  # test-time augmentation: original + mirror
+    logits = cnn.run(None, {"image": np.ascontiguousarray(batch)})[0].mean(axis=0)
+    z = logits / _cnn_cfg.get("temperature", 1.0)
+    probs = np.exp(z - z.max())
+    probs /= probs.sum()
+
+    predictions = _top3(probs, _cnn_cfg["classes"])
     top = predictions[0]
+    warning = _quality_warning(_extract_features(image_bytes))
+    if warning is None and top["confidence"] / 100 < LOW_CONFIDENCE:
+        warning = ("The model isn't confident about this photo - several conditions look similar. "
+                   "Treat the suggestions below as possibilities only, and consider a clearer close-up.")
     return {
         "predicted_class": top["label"],
         "confidence": top["confidence"],
         "predictions": predictions,
         "recommendation": RECOMMENDATIONS.get(top["label"], "See a dermatologist for professional evaluation."),
-        "quality_warning": None,
+        "quality_warning": warning,
         "is_placeholder_model": False,
     }
 
 
 def classify_image(image_bytes: bytes) -> dict:
-    """Classify a skin image. Uses a trained CNN if one is installed at
-    models/image_model/, otherwise the transparent feature heuristic."""
+    """Classify a skin image with the trained CNN (models/image_model/), or the
+    placeholder heuristic if no trained model is installed."""
     cnn = _try_load_cnn()
     if cnn is not None:
         try:
             return _classify_with_cnn(cnn, image_bytes)
         except Exception:
-            pass  # fall back to heuristic if inference fails
+            log.exception("Skin CNN inference failed - falling back to the heuristic.")
     return _classify_heuristic(image_bytes)

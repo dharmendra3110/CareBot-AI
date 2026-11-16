@@ -1,6 +1,6 @@
 """Pydantic request/response schemas for all API endpoints."""
 from datetime import datetime
-from typing import List, Optional
+from typing import List, Literal, Optional
 
 from pydantic import BaseModel, EmailStr, Field
 
@@ -40,11 +40,31 @@ class Token(BaseModel):
 # ---------------------------------------------------------------------------
 class PredictRequest(BaseModel):
     symptoms: List[str] = Field(..., min_length=1, description="List of symptom identifiers")
+    age: Optional[int] = Field(None, ge=0, le=120, description="Age in years (optional, improves accuracy)")
+    sex: Optional[Literal["male", "female"]] = Field(None, description="Biological sex (optional)")
 
 
 class DiseasePrediction(BaseModel):
     disease: str
     confidence: float
+
+
+class ConditionDetail(BaseModel):
+    """Structured guidance for one predicted condition (datasets/disease_info.json)."""
+    disease: str
+    confidence: float
+    description: str
+    typical_course: Optional[str] = None
+    # emergency = call now, urgent = see a doctor today,
+    # soon = within a few days, self_care = usually manageable at home
+    urgency: Literal["emergency", "urgent", "soon", "self_care"] = "soon"
+    do_now: List[str] = []
+    home_remedies: List[str] = []
+    avoid: List[str] = []
+    see_doctor_if: List[str] = []
+    emergency_signs: List[str] = []
+    specialty: str = "General Medicine"
+    severity: str = "Medium"
 
 
 class PredictResponse(BaseModel):
@@ -55,6 +75,11 @@ class PredictResponse(BaseModel):
     precautions: List[str]
     home_remedies: List[str] = []
     recommended_specialty: str = "General Medicine"
+    # Full guidance for each of the top predictions, in the same order.
+    condition_details: List[ConditionDetail] = []
+    # Set when the reported symptoms are unusual for all top conditions
+    # (the illness may be outside what CareBot knows).
+    fit_warning: Optional[str] = None
     disclaimer: str = (
         "This is an AI-generated preliminary assessment, not a medical diagnosis. "
         "Please consult a licensed healthcare professional for accurate diagnosis and treatment."
@@ -72,8 +97,12 @@ class ChatRequest(BaseModel):
 class ChatResponse(BaseModel):
     session_id: str
     reply: str
-    extracted_symptoms: List[str] = []
+    extracted_symptoms: List[str] = []       # symptoms confirmed so far
+    ruled_out_symptoms: List[str] = []       # symptoms the user said they don't have
     follow_up_question: Optional[str] = None
+    quick_replies: List[str] = []            # e.g. ["Yes", "No", "Not sure", "Show results now"]
+    questions_asked: int = 0
+    max_questions: int = 8
     prediction: Optional[PredictResponse] = None
 
 
@@ -133,9 +162,25 @@ class ReportOut(BaseModel):
 
 
 class HospitalOut(BaseModel):
+    """A real facility from OpenStreetMap. Optional fields are None when OSM
+    has no data for them - never filled with placeholders."""
     name: str
-    address: str
-    phone: str
+    type: str  # "Hospital" or "Clinic"
+    address: Optional[str] = None
+    phone: Optional[str] = None
+    website: Optional[str] = None
+    emergency: Optional[bool] = None  # True = has an emergency department
     distance_km: float
-    maps_link: str
-    department: Optional[str] = None
+    latitude: float
+    longitude: float
+    maps_link: str  # Google Maps directions to the exact coordinates
+    osm_link: str
+    department: Optional[str] = None  # set when it matches the needed specialty
+
+
+class HospitalSearchResponse(BaseModel):
+    location: str
+    specialty: Optional[str] = None
+    emergency: bool = False
+    hospitals: List[HospitalOut]
+    attribution: str = "Hospital data © OpenStreetMap contributors (ODbL)"

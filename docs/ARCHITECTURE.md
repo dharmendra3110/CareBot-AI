@@ -3,60 +3,107 @@
 ## Overview
 
 ```
-                        CareBot AI
-                             |
-     +-----------------------+-------------------------+
-     |                       |                          |
- Frontend                Backend                   AI Engine
- (React + Vite)          (FastAPI)             (ML + rule-based NLP)
-     |                       |                          |
-     +---------------- Database (SQLite / PostgreSQL) --+
+                              CareBot AI
+                                   |
+     +-----------------------------+------------------------------+
+     |                             |                              |
+ Frontend                      Backend                        AI engine
+ React + Vite SPA              FastAPI                        deep MLP (NumPy) · info-gain chatbot
+     |                             |                          ConvNeXt CNN (ONNX) · OSM hospital search
+     +--------- Database (SQLite / PostgreSQL via SQLAlchemy) -----+
 ```
 
 ## Request flow
 
 1. The React SPA (`frontend/`) calls the FastAPI backend (`backend/`) over
-   REST, authenticating with a JWT stored in `localStorage` and sent as a
-   `Bearer` token on every request (see `frontend/src/services/api.js`).
-2. FastAPI routers (`backend/app/routers/`) validate the request with
-   Pydantic schemas, call into the services layer
-   (`backend/app/services/`) for the actual ML/NLP/image logic, then
-   persist results via SQLAlchemy models (`backend/app/models.py`).
-3. The disease-prediction model (`models/disease_model.joblib`) is a
-   scikit-learn `RandomForestClassifier` trained by
-   `scripts/train_model.py` on `datasets/symptom_disease_dataset.csv`.
-   It's loaded once per process and reused across requests
-   (`app/services/ml_service.py`).
-4. The chatbot (`app/services/chatbot_service.py`) is a rule-based NLP
-   engine: it extracts symptoms from free text via keyword/synonym
-   matching (no external LLM call required), tracks the running set of
-   symptoms per chat session, and calls the same prediction service once
-   it has enough signal.
-5. Image detection (`app/services/image_service.py`) is a placeholder
-   heuristic classifier — it implements the full API contract so the rest
-   of the app is wired correctly, but is not a trained CNN. See the
-   module's docstring for how to swap in a real trained model.
+   REST. It authenticates with a JWT kept in `localStorage` and sent as a
+   `Bearer` token on every request (`frontend/src/services/api.js`).
+2. FastAPI routers (`backend/app/routers/`) validate the request with Pydantic
+   schemas, call the services layer (`backend/app/services/`), then save
+   results through SQLAlchemy models (`backend/app/models.py`).
+3. **Disease prediction** (`ml_service.py`) runs a residual MLP trained with
+   PyTorch (`scripts/train_deep_model.py`) and exported to
+   `models/disease_mlp.{npz,json}`. The forward pass is re-implemented in
+   NumPy, so the API does not need PyTorch. Inputs are 277 binary
+   symptom/risk-factor features plus optional age and sex, and the model
+   ranks 61 conditions. If the MLP files are missing, the service falls back to
+   the scikit-learn logistic regression in `models/disease_model.joblib`.
+4. **The chatbot** (`chatbot_service.py` + `inquiry_service.py`) runs offline:
+   - It extracts symptoms the user mentions or denies with
+     keyword/synonym matching.
+   - It combines the MLP with per-condition symptom frequencies
+     (`models/symptom_likelihoods.npz`) into a probability over the 61
+     conditions.
+   - It asks the yes/no question with the highest expected information gain.
+   - It stops when one condition is at least 90% likely, an emergency
+     condition reaches 50%, or after 8 questions.
+   - Conversation state is saved per session in the `chat_sessions` table.
+5. **Image detection** (`image_service.py`) runs a ConvNeXt-Tiny CNN
+   fine-tuned on SCIN smartphone photos (plus Fitzpatrick17k images) and
+   exported to ONNX (`models/image_model/skin_cnn.onnx`). It runs with
+   onnxruntime and test-time mirror augmentation. If the model is missing, a
+   transparent colour/texture heuristic runs instead and the response is
+   marked `is_placeholder_model: true`.
+6. **Hospital locator** (`hospital_service.py`) geocodes the city and searches
+   for real hospitals and clinics through OpenStreetMap's Nominatim API. Its
+   search box widens from 3 to 8 to 20 km until it finds enough results.
+   Results are ranked by the specialty the predicted condition needs, or by
+   emergency department for High-severity conditions. Requests are limited to
+   1 per second and cached for 1 hour, per the OSM usage policy.
+7. **Guidance** comes from a curated knowledge base
+   (`datasets/disease_info.json`). For each condition it holds the description,
+   urgency, do-now steps, home remedies, things to avoid, when to see a
+   doctor, emergency signs, specialty, severity and ICD-10 code.
+
+## Data and model pipeline
+
+```
+DDXPlus raw ──prepare_ddxplus.py──▶ ddxplus_processed/ (49 conditions)
+                                         │
+                       build_extended_dataset.py (+12 knowledge-based conditions)
+                                         ▼
+                              carebot_processed/ (61 conditions, 277 features)
+                     ┌───────────────────┼──────────────────────┐
+          train_deep_model.py      train_model.py      build_symptom_likelihoods.py
+                     ▼                   ▼                      ▼
+          disease_mlp.npz/.json   disease_model.joblib   symptom_likelihoods.npz
+          (used by the API)       (fallback)             (chatbot questions + fit warning)
+
+SCIN ──prepare_scin.py──┐
+Fitzpatrick17k ──prepare_fitzpatrick.py──┴──train_image_model.py──▶ image_model/skin_cnn.onnx
+```
 
 ## Why these design choices
 
-- **SQLite by default, PostgreSQL for production** — zero-config local
-  dev, a documented path to swap `DATABASE_URL` for real deployments.
-- **Rule-based chatbot instead of a hosted LLM** — works fully offline
-  with no API key required. `chatbot_service.py` is intentionally
-  isolated so it can be swapped for a real LLM call (OpenAI/Anthropic)
-  without touching the router or response schema.
-- **JWT auth** — standard stateless auth suitable for a SPA + API split
-  deployment (frontend on Vercel, backend on Render/Railway per the
-  original spec).
-- **Services layer** — ML/NLP/image/hospital logic lives outside the
-  routers so it can be unit-tested or swapped independently of the HTTP
-  layer.
+- **Train in PyTorch, serve in NumPy/ONNX.** The backend image stays small
+  (no PyTorch or TensorFlow), and the same models run on any CPU.
+- **A deep MLP over logistic regression.** It is slightly more accurate on
+  realistic short inputs (78.8% vs 78.1% top-1 on 2–5 symptoms), and it uses
+  age and sex (79.8% top-1 when they are given). Its confidences are
+  temperature-calibrated (ECE ≈ 0.005).
+- **An offline information-gain chatbot over a hosted LLM.** No API key, no
+  cost and no health text sent to a third party. It is deterministic, and
+  every question can be traced to the probability model. In simulation it
+  clearly beats random questions (see `scripts/evaluate_chatbot.py`).
+- **A "doesn't fit" warning.** A classifier always ranks its known conditions,
+  so `fit_warning` flags when the reported symptoms are rare in all of the top
+  3. That gives the app a way to say "this may be something else".
+- **OpenStreetMap over Google Places.** It returns real facilities with no API
+  key or billing. Nominatim was chosen over Overpass because the public
+  Overpass servers were often overloaded during testing.
+- **SQLite by default, PostgreSQL for production.** Local development needs
+  no setup, and production only needs a different `DATABASE_URL`.
+- **JWT auth.** Stateless auth suits a SPA and API deployed separately.
+- **A services layer.** ML, NLP, image and hospital logic lives outside the
+  routers, so each piece can be tested or replaced without touching HTTP code.
 
-## Known placeholders / upgrade paths
+## Known limitations and upgrade paths
 
-| Module | Current state | To make production-real |
+| Module | Current state | Next step |
 |---|---|---|
-| Image detection | Heuristic color-based stand-in | Train a CNN (transfer learning) on a labeled skin-disease dataset, save to `models/image_model/`, swap `classify_image()` |
-| Chatbot | Rule-based keyword/synonym NLP | Wire `OPENAI_API_KEY`/`ANTHROPIC_API_KEY` in `.env` and swap `extract_symptoms_from_text`/`generate_reply` for an LLM call |
-| Hospital locator | Mock data with real Google Maps search links | Add `GOOGLE_MAPS_API_KEY` and call the Places API in `hospital_service.py` |
-| Reports | Plain-text `.txt` download | Swap `_build_report_text` output for a PDF (e.g. via `reportlab` or `weasyprint`) |
+| Disease model | DDXPlus is simulated. The 12 extension conditions are sampled from hand-authored symptom frequencies. | Validate against real, clinician-labelled cases. |
+| Image detection | 8 classes, 45.7% top-1 / 84.8% top-3 per case on SCIN test cases | More labelled phone photos, especially for weak classes (insect bite, tinea). |
+| Chatbot | Keyword/synonym extraction | An LLM could handle free-text extraction only, with the information-gain questioning kept as it is. |
+| Hospital locator | Public Nominatim (rate-limited) | Your own Nominatim instance (`NOMINATIM_URL`) for heavy traffic. |
+| Reports | Plain-text `.txt` | PDF output (e.g. `reportlab`). |
+| Tests | Evaluation scripts only, no unit test suite | Add pytest coverage for the services. |

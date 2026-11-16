@@ -1,40 +1,24 @@
 import { useEffect, useMemo, useState } from "react";
-import { Search, X, Leaf, Stethoscope, MapPin, Phone, Building2, AlertTriangle } from "lucide-react";
+import { Search, X, Stethoscope, AlertTriangle } from "lucide-react";
 import { predictApi, hospitalsApi } from "../services/api";
 import RiskBadge from "../components/RiskBadge";
+import HospitalResults from "../components/HospitalResults";
+import ConditionGuidance from "../components/ConditionGuidance";
+import FitWarning from "../components/FitWarning";
 
 export default function Predictor() {
   const [allSymptoms, setAllSymptoms] = useState([]);
   const [query, setQuery] = useState("");
   const [selected, setSelected] = useState([]);
+  const [age, setAge] = useState("");
+  const [sex, setSex] = useState("");
   const [result, setResult] = useState(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
 
-  // Disease-specific hospital lookup
-  const [city, setCity] = useState(() => localStorage.getItem("carebot_city") || "");
-  const [hospitals, setHospitals] = useState([]);
-  const [hospitalsLoading, setHospitalsLoading] = useState(false);
-  const [hospitalsSearched, setHospitalsSearched] = useState(false);
-
   useEffect(() => {
     predictApi.symptoms().then((res) => setAllSymptoms(res.data.symptoms));
   }, []);
-
-  const findHospitals = async () => {
-    if (!result?.top_prediction) return;
-    localStorage.setItem("carebot_city", city);
-    setHospitalsLoading(true);
-    setHospitalsSearched(true);
-    try {
-      const res = await hospitalsApi.forDisease(result.top_prediction, city || "your area");
-      setHospitals(res.data);
-    } catch {
-      setHospitals([]);
-    } finally {
-      setHospitalsLoading(false);
-    }
-  };
 
   const filtered = useMemo(() => {
     if (!query) return [];
@@ -59,10 +43,12 @@ export default function Predictor() {
     setError("");
     setLoading(true);
     setResult(null);
-    setHospitals([]);
-    setHospitalsSearched(false);
     try {
-      const res = await predictApi.predict(selected);
+      const extra = {};
+      const ageNum = parseInt(age, 10);
+      if (!Number.isNaN(ageNum) && ageNum >= 0 && ageNum <= 120) extra.age = ageNum;
+      if (sex) extra.sex = sex;
+      const res = await predictApi.predict(selected, extra);
       setResult(res.data);
     } catch (err) {
       setError(err.response?.data?.detail || "Prediction failed. Please try again.");
@@ -119,6 +105,33 @@ export default function Predictor() {
           </div>
         )}
 
+        <div className="grid grid-cols-2 gap-3 mt-5">
+          <div>
+            <label className="text-sm font-medium text-slate-700 block mb-1">
+              Age <span className="text-slate-400 font-normal">(optional)</span>
+            </label>
+            <input
+              type="number"
+              min={0}
+              max={120}
+              className="input-field"
+              placeholder="e.g. 34"
+              value={age}
+              onChange={(e) => setAge(e.target.value)}
+            />
+          </div>
+          <div>
+            <label className="text-sm font-medium text-slate-700 block mb-1">
+              Sex <span className="text-slate-400 font-normal">(optional)</span>
+            </label>
+            <select className="input-field" value={sex} onChange={(e) => setSex(e.target.value)}>
+              <option value="">Prefer not to say</option>
+              <option value="female">Female</option>
+              <option value="male">Male</option>
+            </select>
+          </div>
+        </div>
+
         <button
           onClick={runPrediction}
           disabled={selected.length === 0 || loading}
@@ -156,32 +169,13 @@ export default function Predictor() {
             ))}
           </div>
 
-          <div className="border-t border-slate-200 pt-4">
-            <h3 className="font-medium text-slate-800 mb-1">About {result.top_prediction}</h3>
-            <p className="text-sm text-slate-600 mb-3">{result.description}</p>
-            <h3 className="font-medium text-slate-800 mb-1">Precautions</h3>
-            <ul className="text-sm text-slate-600 list-disc list-inside space-y-0.5">
-              {result.precautions.map((p) => (
-                <li key={p}>{p}</li>
-              ))}
-            </ul>
+          <FitWarning text={result.fit_warning} />
 
-            {result.home_remedies?.length > 0 && (
-              <div className="mt-4 rounded-lg border border-emerald-100 bg-emerald-50 p-4">
-                <h3 className="font-medium text-emerald-800 mb-1 flex items-center gap-1.5">
-                  <Leaf className="w-4 h-4" />
-                  Home Remedies
-                </h3>
-                <ul className="text-sm text-emerald-900 list-disc list-inside space-y-0.5">
-                  {result.home_remedies.map((r) => (
-                    <li key={r}>{r}</li>
-                  ))}
-                </ul>
-                <p className="text-xs text-emerald-700/80 mt-2">
-                  Supportive comfort measures only — not a treatment. Stop and seek care if
-                  symptoms worsen.
-                </p>
-              </div>
+          <div className="border-t border-slate-200 pt-4">
+            {result.condition_details?.length > 0 ? (
+              <ConditionGuidance key={result.top_prediction} details={result.condition_details} />
+            ) : (
+              <p className="text-sm text-slate-600">{result.description}</p>
             )}
           </div>
 
@@ -206,72 +200,21 @@ export default function Predictor() {
               For <span className="font-medium">{result.top_prediction}</span>, the most relevant
               department is{" "}
               <span className="font-semibold text-brand-700">{result.recommended_specialty}</span>.
-              Enter your city to find matching hospitals near you.
+              Search your city or use your location to find real hospitals near you.
             </p>
 
-            <div className="flex gap-2 mb-3">
-              <div className="relative flex-1">
-                <MapPin className="w-4 h-4 absolute left-3 top-3 text-slate-400" />
-                <input
-                  className="input-field pl-9"
-                  placeholder="Your city or area"
-                  value={city}
-                  onChange={(e) => setCity(e.target.value)}
-                  onKeyDown={(e) => e.key === "Enter" && findHospitals()}
-                />
-              </div>
-              <button
-                onClick={findHospitals}
-                disabled={hospitalsLoading}
-                className="btn-primary shrink-0"
-              >
-                {hospitalsLoading ? "Finding..." : "Find hospitals"}
-              </button>
-            </div>
-
-            <div className="space-y-2">
-              {hospitals.map((h) => (
-                <div
-                  key={h.name}
-                  className="flex items-start justify-between gap-3 border border-slate-200 rounded-lg p-3"
-                >
-                  <div>
-                    <p className="font-medium text-sm text-slate-800 flex items-center gap-1.5">
-                      <Building2 className="w-3.5 h-3.5 text-slate-400" />
-                      {h.name}
-                    </p>
-                    {h.department && (
-                      <span className="inline-block text-xs bg-brand-50 text-brand-700 px-2 py-0.5 rounded-full mt-1">
-                        {h.department}
-                      </span>
-                    )}
-                    <p className="text-xs text-slate-500 flex items-center gap-1 mt-1">
-                      <MapPin className="w-3 h-3" /> {h.address} · {h.distance_km} km away
-                    </p>
-                    <p className="text-xs text-slate-500 flex items-center gap-1 mt-0.5">
-                      <Phone className="w-3 h-3" /> {h.phone}
-                    </p>
-                  </div>
-                  <a
-                    href={h.maps_link}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="btn-secondary text-sm shrink-0"
-                  >
-                    Directions
-                  </a>
-                </div>
-              ))}
-              {hospitalsSearched && !hospitalsLoading && hospitals.length === 0 && (
-                <p className="text-sm text-slate-400">No hospitals found. Try a different city.</p>
-              )}
-            </div>
+            <HospitalResults
+              key={result.top_prediction}
+              compact
+              fetchHospitals={(location) =>
+                hospitalsApi.forDisease(result.top_prediction, location, result.risk_level === "High")
+              }
+              initialCity={localStorage.getItem("carebot_city") || ""}
+              onCityChange={(c) => localStorage.setItem("carebot_city", c)}
+            />
           </div>
 
-          <p className="text-xs text-slate-400 mt-5 border-t border-slate-200 pt-3">
-            {result.disclaimer} Hospital names are illustrative in this build; the Directions
-            links open a live map search for the right kind of facility near you.
-          </p>
+          <p className="text-xs text-slate-400 mt-5 border-t border-slate-200 pt-3">{result.disclaimer}</p>
         </div>
       )}
     </div>

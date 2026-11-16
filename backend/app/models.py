@@ -54,6 +54,21 @@ class ChatHistory(Base):
     user = relationship("User", back_populates="chats")
 
 
+class ChatSession(Base):
+    """Per-conversation state for the chatbot's symptom check: symptoms
+    confirmed/denied, questions asked, the pending question, and the
+    PredictionHistory row this conversation produced (updated in place, so a
+    conversation never creates duplicate history entries)."""
+    __tablename__ = "chat_sessions"
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
+    session_id = Column(String(64), index=True, nullable=False)
+    state = Column(Text, nullable=False, default="{}")  # JSON
+    prediction_id = Column(Integer, ForeignKey("prediction_history.id"), nullable=True)
+    updated_at = Column(DateTime, default=utcnow, onupdate=utcnow)
+
+
 class Report(Base):
     __tablename__ = "reports"
 

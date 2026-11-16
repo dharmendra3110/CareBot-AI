@@ -16,7 +16,9 @@ import os
 
 random.seed(42)
 
-OUT_DIR = os.path.join(os.path.dirname(__file__), "..", "datasets")
+# Legacy (v1) synthetic dataset. Writes to datasets/legacy_synthetic_v1/ so it
+# never overwrites the DDXPlus-based files the app now uses.
+OUT_DIR = os.path.join(os.path.dirname(__file__), "..", "datasets", "legacy_synthetic_v1")
 os.makedirs(OUT_DIR, exist_ok=True)
 
 # ---------------------------------------------------------------------------

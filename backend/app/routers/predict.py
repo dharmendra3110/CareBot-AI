@@ -19,7 +19,7 @@ def predict(
     db: Session = Depends(get_db),
     current_user: models.User = Depends(get_current_user),
 ):
-    result = ml_service.predict_disease(payload.symptoms)
+    result = ml_service.predict_disease(payload.symptoms, age=payload.age, sex=payload.sex)
 
     # Save to prediction history for the dashboard/history/reports modules
     record = models.PredictionHistory(
@@ -41,6 +41,8 @@ def predict(
         precautions=result["precautions"],
         home_remedies=result.get("home_remedies", []),
         recommended_specialty=result.get("specialty", "General Medicine"),
+        condition_details=result.get("condition_details", []),
+        fit_warning=result.get("fit_warning"),
     )
 
 

@@ -34,7 +34,8 @@ export const authApi = {
 
 export const predictApi = {
   symptoms: () => api.get("/symptoms"),
-  predict: (symptoms) => api.post("/predict", { symptoms }),
+  // extra: optional { age, sex } — improves accuracy for age/sex-linked conditions
+  predict: (symptoms, extra = {}) => api.post("/predict", { symptoms, ...extra }),
 };
 
 export const chatApi = {
@@ -65,10 +66,12 @@ export const reportsApi = {
   downloadUrl: (reportId) => `${API_URL}/reports/${reportId}/download`,
 };
 
+// location: { city } or { lat, lon }
 export const hospitalsApi = {
-  list: (city) => api.get("/hospitals", { params: { city } }),
-  forDisease: (disease, city) =>
-    api.get("/hospitals/for-disease", { params: { disease, city } }),
+  list: (location) => api.get("/hospitals", { params: location }),
+  // emergency: true -> rank hospitals with an emergency department first
+  forDisease: (disease, location, emergency = false) =>
+    api.get("/hospitals/for-disease", { params: { disease, ...location, emergency } }),
 };
 
 export default api;
