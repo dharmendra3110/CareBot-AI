@@ -132,7 +132,6 @@ backend/
       image_service.py     # skin CNN (ONNX) + quality checks + fallback
       hospital_service.py  # OpenStreetMap hospital search
   requirements.txt       # runtime dependencies (no PyTorch)
-  requirements-ml.txt    # now empty (legacy hook for the Dockerfile)
   Dockerfile
 ```
 
@@ -584,12 +583,11 @@ and the fit warning use it, and its ordering must match `disease_mlp.json`.
 - **`evaluate_fit_check.py`:** measures the fit warning's false-alarm rate
   (1.0%) and its detection rate when the true condition is hidden (17.1%).
 
-## 3.8 Legacy
+## 3.8 Earlier version
 
-`generate_dataset.py`, `train_model_synthetic.py` and `prepare_ham10000.py`
-belong to the first version: a 40-disease synthetic dataset with a
-RandomForest, and a HAM10000 image path. Their outputs live in the
-`legacy_synthetic_v1/` folders and are not used by the app.
+The first version (a 40-disease synthetic dataset with a RandomForest, and a
+HAM10000 image path) has been removed from the project. It is still in git
+history (commit `1c62290`).
 
 ---
 
@@ -706,8 +704,7 @@ export const hospitalsApi = { list: (location) => api.get("/hospitals", { params
 
 - **`backend/Dockerfile`:** `python:3.11-slim` that installs
   `requirements.txt` (including onnxruntime, without PyTorch), copies the
-  code and runs Uvicorn on port 8000. `requirements-ml.txt` is now empty and
-  is kept only so the old `INSTALL_ML` build argument still works.
+  code and runs Uvicorn on port 8000.
 - **`frontend/Dockerfile`:** a two-stage build. Node runs `npm run build`, and
   nginx serves `dist/`.
 - **`docker-compose.yml`:** runs both services (8000 and 5173→80). It mounts

@@ -134,9 +134,9 @@ fit" warning catches only some illnesses outside them (17.1% in
 simulation). The skin CNN is modest (8 classes, ~46% top-1). For
 education/demo use only.
 
-The original synthetic dataset (40 diseases, 6,000 rows) and its model are kept
-in `datasets/legacy_synthetic_v1/` and `models/legacy_synthetic_v1/`
-(`scripts/generate_dataset.py`, `scripts/train_model_synthetic.py`).
+The first version of CareBot (a 40-disease synthetic dataset with a
+RandomForest) has been removed from the working tree. It is still available
+in git history (commit `1c62290`).
 
 ## Deployment (per the original spec)
 

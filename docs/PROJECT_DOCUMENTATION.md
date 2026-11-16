@@ -192,10 +192,9 @@ For each of the 61 conditions it holds:
 
 ### 4.5 Legacy data
 
-The original programmatically generated dataset (40 diseases, 134 symptoms,
-6,000 rows) and its RandomForest model are kept in
-`datasets/legacy_synthetic_v1/` and `models/legacy_synthetic_v1/`. They are no
-longer used.
+The first version used a programmatically generated dataset (40 diseases, 134
+symptoms, 6,000 rows) and a RandomForest. It has been removed from the
+project, but it is still in git history (commit `1c62290`).
 
 ---
 

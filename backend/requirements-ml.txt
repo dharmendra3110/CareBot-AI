@@ -1,3 +1,0 @@
-# No longer needed. The skin-image CNN is exported to ONNX and runs with
-# onnxruntime (already in requirements.txt); TensorFlow is not required.
-# Training dependencies live in scripts/requirements-train.txt.
