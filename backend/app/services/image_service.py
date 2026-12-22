@@ -14,6 +14,7 @@ are simple, unvalidated heuristics rather than medical safety guarantees.
 import io
 import json
 import logging
+import threading
 from typing import List, Optional
 
 import numpy as np
@@ -71,6 +72,7 @@ _WORK_SIZE = 160  # heuristic analysis resolution
 _cnn = None          # onnxruntime.InferenceSession
 _cnn_cfg: dict = {}
 _cnn_checked = False
+_cnn_lock = threading.Lock()
 
 
 def _try_load_cnn():
@@ -90,7 +92,14 @@ def _try_load_cnn():
         import onnxruntime as ort
 
         _cnn_cfg = json.loads(cfg_file.read_text(encoding="utf-8"))
-        _cnn = ort.InferenceSession(str(model_file), providers=["CPUExecutionProvider"])
+        options = ort.SessionOptions()
+        options.intra_op_num_threads = 1
+        options.inter_op_num_threads = 1
+        options.enable_cpu_mem_arena = False
+        options.enable_mem_pattern = False
+        options.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_BASIC
+        options.add_session_config_entry("session.disable_prepacking", "1")
+        _cnn = ort.InferenceSession(str(model_file), sess_options=options, providers=["CPUExecutionProvider"])
     except Exception:
         log.exception("Failed to load the skin CNN.")
         _cnn = None
@@ -242,8 +251,10 @@ def _cnn_input(img: Image.Image) -> np.ndarray:
 
 def _classify_with_cnn(cnn, image_bytes: bytes) -> dict:
     x = _cnn_input(_open_image(image_bytes))
-    batch = np.concatenate([x, x[..., ::-1]])  # test-time augmentation: original + mirror
-    logits = cnn.run(None, {"image": np.ascontiguousarray(batch)})[0].mean(axis=0)
+    # Preserve the two-view average while limiting peak inference memory.
+    original = cnn.run(None, {"image": np.ascontiguousarray(x)})[0][0]
+    mirrored = cnn.run(None, {"image": np.ascontiguousarray(x[..., ::-1])})[0][0]
+    logits = (original + mirrored) / 2
     z = logits / _cnn_cfg.get("temperature", 1.0)
     probs = np.exp(z - z.max())
     probs /= probs.sum()
@@ -269,14 +280,15 @@ def classify_image(image_bytes: bytes) -> dict:
     warning = _quality_warning(_extract_features(image_bytes))
     if warning:
         raise ImageQualityError(warning)
-    cnn = _try_load_cnn()
-    if cnn is None:
-        raise ImageModelUnavailable("The trained skin model is unavailable.")
-    try:
-        result = _classify_with_cnn(cnn, image_bytes)
-    except Exception as exc:
-        log.exception("Skin CNN inference failed.")
-        raise ImageModelUnavailable("The skin model could not complete the assessment.") from exc
+    with _cnn_lock:
+        cnn = _try_load_cnn()
+        if cnn is None:
+            raise ImageModelUnavailable("The trained skin model is unavailable.")
+        try:
+            result = _classify_with_cnn(cnn, image_bytes)
+        except Exception as exc:
+            log.exception("Skin CNN inference failed.")
+            raise ImageModelUnavailable("The skin model could not complete the assessment.") from exc
     if result["confidence"] / 100 < LOW_CONFIDENCE:
         raise ImageQualityError("The model is too uncertain to provide a reliable result. A clinician can assess the image.")
     return result
