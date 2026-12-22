@@ -50,6 +50,33 @@ class AssessmentTests(unittest.TestCase):
         self.assertTrue(result["state"]["emergency"])
         self.assertIsNone(result["prediction"])
 
+    def test_emergency_follow_up_is_contextual_and_new_check_works(self):
+        first = chatbot_service.handle_message("I have chest pain")
+        following = chatbot_service.handle_message("I have fever", first["state"])
+        self.assertNotEqual(first["reply"], following["reply"])
+        self.assertIn("fever", following["reply"].lower())
+        self.assertIsNone(following["prediction"])
+        self.assertTrue(following["state"]["emergency"])
+        fresh = chatbot_service.handle_message("new check: fever", following["state"])
+        self.assertFalse(fresh["state"]["emergency"])
+        self.assertEqual(fresh["state"]["positives"], ["fever"])
+        self.assertNotIn("pain_chest", fresh["state"]["positives"])
+
+    def test_new_symptom_does_not_answer_unrelated_question(self):
+        state = chatbot_service.new_state()
+        state.update(positives=["cough"], pending="pain_chest")
+        result = chatbot_service.handle_message("I have fever", state)
+        self.assertIn("fever", result["state"]["positives"])
+        self.assertNotIn("pain_chest", result["state"]["positives"])
+        self.assertFalse(result["state"]["emergency"])
+
+    def test_help_preserves_pending_question(self):
+        state = chatbot_service.new_state()
+        state.update(positives=["cough"], pending="pain_head")
+        result = chatbot_service.handle_message("help", state)
+        self.assertEqual(result["state"]["pending"], "pain_head")
+        self.assertIn("symptom-checking assistant", result["reply"])
+
     def test_denied_emergency_phrase_not_flagged(self):
         self.assertFalse(chatbot_service.is_emergency("I do not have chest pain"))
 

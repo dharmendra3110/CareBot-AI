@@ -115,7 +115,7 @@ export default function Assistant() {
           <p className="text-slate-500 text-sm">Describe your symptoms, then answer a few quick questions.</p>
         </div>
         {!isFresh && (
-          <button onClick={reset} className="btn-secondary text-sm flex items-center gap-1.5 shrink-0">
+          <button onClick={reset} disabled={loading} className="btn-secondary text-sm flex items-center gap-1.5 shrink-0">
             <RotateCcw className="w-4 h-4" /> New check
           </button>
         )}

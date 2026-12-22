@@ -388,7 +388,7 @@ _URGENCY_SENTENCE = {
 
 def new_state() -> dict:
     return {"positives": [], "negatives": [], "unsure": [], "asked": [], "pending": None,
-            "n_questions": 0, "finished": False}
+            "n_questions": 0, "finished": False, "emergency": False}
 
 
 def pretty_feature(f: str) -> str:
@@ -463,17 +463,52 @@ def handle_message(message: str, state: Optional[dict] = None) -> dict:
     normalized = _normalize(message)
     pending = state.get("pending")
 
-    if normalized in ("start a new check", "start over", "restart", "new check", "reset"):
+    reset_commands = ("start a new check", "start over", "restart", "new check", "reset")
+    if normalized in reset_commands:
         return _result("Sure, let's start fresh. What symptoms are you experiencing?", new_state())
+    # An explicit new assessment may include its first symptoms in the same message.
+    restart_with = re.match(r"^(?:start a new check|start over|new check|restart|reset)(?:\s*[:;,.-]\s*|\s+with\s+)(.+)$",
+                            message.strip(), flags=re.IGNORECASE)
+    if restart_with:
+        return handle_message(restart_with.group(1), new_state())
 
     present, denied = extract_symptom_mentions(message)
+    immediate_flag = is_emergency(message) or has_red_flag(present)
 
-    if state.get("emergency") or is_emergency(message) or has_red_flag(present):
+    if immediate_flag:
         state["positives"] = sorted(set(state["positives"]) | set(present))
         state["pending"] = None
         state["emergency"] = True
-        return _result(
-            EMERGENCY_MESSAGE, state, quick_replies=QUICK_REPLIES_DONE)
+        state["finished"] = True
+        return _result(EMERGENCY_MESSAGE + " This check has ended. For a separate concern, select Start a new check.",
+                       state, quick_replies=QUICK_REPLIES_DONE)
+
+    if state.get("emergency"):
+        # Do not silently resume routine scoring after a possible emergency.
+        # Respond to the new message instead of repeating the original warning verbatim.
+        state["pending"] = None
+        state["finished"] = True
+        if denied:
+            reply = f"Thanks for clarifying that you don't have {_pretty(denied)}. "
+        elif present:
+            reply = f"I see you've mentioned {_pretty(present)}. "
+        elif any(_contains(normalized, t) for t in THANKS):
+            reply = "You're welcome. "
+        elif parse_answer(message) == "finish":
+            reply = "I can't provide a routine prediction for this check. "
+        else:
+            reply = "The previous check ended because of a possible emergency. "
+        reply += ("CareBot cannot rule out that concern; seek immediate medical assessment if those symptoms "
+                  "were real. To discuss a different concern, select Start a new check.")
+        return _result(reply, state, quick_replies=QUICK_REPLIES_DONE)
+
+    if normalized in ("help", "what can you do", "how does this work", "who are you", "how to use"):
+        reply = ("I'm a symptom-checking assistant, not a general-purpose chatbot. Describe your symptoms "
+                 "in your own words and I'll ask targeted questions about them. ")
+        if pending:
+            q = inquiry_service.question_for(pending)
+            return _result(reply + "\n\n" + q, state, question=q, quick_replies=QUICK_REPLIES_QUESTION)
+        return _result(reply + "You can also select New check to start over.", state)
 
     if not pending and not present and not denied:
         if any(_contains(normalized, g) for g in GREETINGS) and len(normalized.split()) <= 4:
@@ -484,8 +519,17 @@ def handle_message(message: str, state: Optional[dict] = None) -> dict:
 
     answer = parse_answer(message)
     # "No, but my head hurts" to "Do you have pain anywhere?" is really a yes.
-    if pending and answer != "finish" and _implies(pending, present):
-        answer = "yes"
+    if pending and answer != "finish":
+        if _implies(pending, present):
+            answer = "yes"
+        elif pending in denied:
+            answer = "no"
+        elif (present or denied) and answer in ("yes", "no", "unsure"):
+            # "I have fever" is not a yes to an unrelated pending question.
+            # Explicit yes/no/not-sure followed by another symptom still counts.
+            explicit = re.match(r"^(?:yes|yeah|yep|yup|no|nope|nah|not sure|unsure|maybe)(?:$|\s*[,;.!?]|\s+but\b)", message.strip(), re.IGNORECASE)
+            if not explicit:
+                answer = None
     ack = ""
     if pending and answer in ("yes", "no", "unsure"):
         bucket = {"yes": "positives", "no": "negatives", "unsure": "unsure"}[answer]
@@ -518,7 +562,9 @@ def handle_message(message: str, state: Optional[dict] = None) -> dict:
     if has_red_flag(state["positives"]):
         state["emergency"] = True
         state["pending"] = None
-        return _result(EMERGENCY_MESSAGE, state, quick_replies=QUICK_REPLIES_DONE)
+        state["finished"] = True
+        return _result(EMERGENCY_MESSAGE + " This check has ended. For a separate concern, select Start a new check.",
+                       state, quick_replies=QUICK_REPLIES_DONE)
 
     if state.get("pending") and answer is None and not present and not denied:
         q = inquiry_service.question_for(state["pending"])
