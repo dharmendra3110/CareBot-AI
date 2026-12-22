@@ -44,7 +44,7 @@ export default function Register() {
           </div>
           <div>
             <label className="text-sm font-medium text-slate-700 block mb-1">Email</label>
-            <input type="email" required className="input-field" placeholder={import.meta.env.VITE_DEMO_MODE === "true" ? "fictional-name@example.com" : undefined} value={email} onChange={(e) => setEmail(e.target.value)} />
+            <input type="email" required className="input-field" value={email} onChange={(e) => setEmail(e.target.value)} />
           </div>
           <div>
             <label className="text-sm font-medium text-slate-700 block mb-1">Password</label>

@@ -29,7 +29,6 @@ class Settings:
     API_V1_PREFIX: str = ""
 
     ENVIRONMENT: str = os.getenv("CAREBOT_ENV", "development")
-    DEMO_MODE: bool = os.getenv("CAREBOT_DEMO", "false").lower() == "true"
     SECRET_KEY: str = resolve_secret_key(os.getenv("SECRET_KEY", ""), ENVIRONMENT)
     ALGORITHM: str = "HS256"
     ACCESS_TOKEN_EXPIRE_MINUTES: int = int(os.getenv("ACCESS_TOKEN_EXPIRE_MINUTES", "60"))

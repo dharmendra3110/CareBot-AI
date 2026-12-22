@@ -9,8 +9,6 @@ services:
     envVars:
       - key: CAREBOT_ENV
         value: production
-      - key: CAREBOT_DEMO
-        value: "true"
       - key: SECRET_KEY
         generateValue: true
       - key: DATABASE_URL

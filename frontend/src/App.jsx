@@ -16,11 +16,6 @@ export default function App() {
   return (
     <div className="min-h-screen flex flex-col">
       <Navbar />
-      {import.meta.env.VITE_DEMO_MODE === "true" && (
-        <div className="bg-amber-50 text-amber-900 text-sm border-b border-amber-200 px-4 py-3 text-center" role="note">
-          Educational demo only — use fictional symptoms, non-personal sample images and a fictional @example.com account. Do not submit real health information or reuse a real password. Not for diagnosis or emergencies.
-        </div>
-      )}
       <main className="flex-1">
         <Routes>
           <Route path="/" element={<Home />} />

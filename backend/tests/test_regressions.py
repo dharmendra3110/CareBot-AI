@@ -4,6 +4,12 @@ import unittest
 from unittest.mock import patch
 
 from PIL import Image
+from sqlalchemy import create_engine
+from sqlalchemy.orm import Session
+from fastapi import HTTPException
+from app.database import Base
+from app.routers.auth import register
+from app.schemas.schemas import UserCreate
 from app.core.config import resolve_secret_key
 from app.services import chatbot_service, image_service, ml_service
 
@@ -70,6 +76,23 @@ class ImageTests(unittest.TestCase):
 
 
 class SecurityTests(unittest.TestCase):
+    def test_registration_accepts_valid_emails_from_different_domains(self):
+        engine = create_engine("sqlite:///:memory:")
+        Base.metadata.create_all(engine)
+        try:
+            with Session(engine) as db:
+                for domain in ("gmail.com", "outlook.com", "example.com"):
+                    payload = UserCreate(full_name="Synthetic Test",
+                                         email=f"carebot-regression@{domain}",
+                                         password="test-password-only")
+                    result = register(payload, db)
+                    self.assertEqual(result.user.email, payload.email)
+                with self.assertRaises(HTTPException) as duplicate:
+                    register(payload, db)
+                self.assertEqual(duplicate.exception.status_code, 400)
+        finally:
+            engine.dispose()
+
     def test_placeholder_rejected_in_production(self):
         for key in ("", "short", "dev-secret-key-change-me", "change-this-to-a-long-random-secret-in-production"):
             with self.subTest(key=key), self.assertRaises(RuntimeError):
