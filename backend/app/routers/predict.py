@@ -19,7 +19,7 @@ def predict(
     db: Session = Depends(get_db),
     current_user: models.User = Depends(get_current_user),
 ):
-    result = ml_service.predict_disease(payload.symptoms, age=payload.age, sex=payload.sex)
+    result = ml_service.assess_disease(payload.symptoms, age=payload.age, sex=payload.sex)
 
     # Save to prediction history for the dashboard/history/reports modules
     record = models.PredictionHistory(
@@ -30,8 +30,9 @@ def predict(
         all_predictions=json.dumps(result["predictions"]),
         risk_level=result["risk_level"],
     )
-    db.add(record)
-    db.commit()
+    if result["predictions"]:
+        db.add(record)
+        db.commit()
 
     return PredictResponse(
         predictions=result["predictions"],

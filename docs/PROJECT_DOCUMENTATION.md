@@ -76,8 +76,8 @@ CareBot AI is a **client–server web application**:
 **Design pattern:** thin **routers** (the HTTP layer) delegate to
 **services** (the business logic), which load **artifacts** (trained models
 and the JSON knowledge base) once per process. Each piece can be tested or
-replaced on its own. For example, the image service falls back to a
-heuristic when the CNN is missing, without any router or frontend change.
+replaced on its own. For example, the image service rejects unsuitable
+images and reports a service error when the CNN is missing.
 
 ---
 
@@ -360,11 +360,10 @@ the classes learnable.
   center-crops to 224 px and applies ImageNet normalisation.
 - **Test-time augmentation:** it averages the logits of the original and
   mirrored image.
-- **Quality checks:** it warns when the photo is too dark, overexposed,
-  blurry or not clearly skin, and when top-1 confidence is below 35%.
-- **Fallback:** if the ONNX model is missing or fails, a transparent
-  colour/texture heuristic runs instead (redness, texture, spottiness,
-  brown patches), and the result is flagged `is_placeholder_model: true`.
+- **Quality checks:** it rejects a photo that fails experimental quality
+  checks or has top-1 confidence below 35% (HTTP 422).
+- **Unavailable model:** if the ONNX model is missing or fails, the API
+  returns HTTP 503 instead of substituting a heuristic assessment.
 
 ### 7.4 Evaluation (SCIN test set)
 

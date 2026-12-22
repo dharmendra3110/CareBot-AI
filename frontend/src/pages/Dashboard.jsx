@@ -6,7 +6,7 @@ import {
 import { dashboardApi } from "../services/api";
 import RiskBadge from "../components/RiskBadge";
 
-const RISK_COLORS = { Low: "#22c55e", Medium: "#f59e0b", High: "#ef4444" };
+const RISK_COLORS = { Low: "#22c55e", Medium: "#f59e0b", High: "#ef4444", Unknown: "#94a3b8" };
 
 export default function Dashboard() {
   const [data, setData] = useState(null);

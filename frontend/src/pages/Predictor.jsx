@@ -180,7 +180,7 @@ export default function Predictor() {
           </div>
 
           {/* Where to get care — hospital matched to the predicted condition */}
-          <div className="border-t border-slate-200 pt-4 mt-4">
+          {(result.predictions.length > 0 || result.risk_level === "High") && <div className="border-t border-slate-200 pt-4 mt-4">
             <h3 className="font-medium text-slate-800 mb-1 flex items-center gap-1.5">
               <Stethoscope className="w-4 h-4 text-brand-600" />
               Where to get care
@@ -196,12 +196,12 @@ export default function Predictor() {
               </div>
             )}
 
-            <p className="text-sm text-slate-600 mb-3">
+            {result.predictions.length > 0 && <p className="text-sm text-slate-600 mb-3">
               For <span className="font-medium">{result.top_prediction}</span>, the most relevant
               department is{" "}
               <span className="font-semibold text-brand-700">{result.recommended_specialty}</span>.
               Search your city or use your location to find real hospitals near you.
-            </p>
+            </p>}
 
             <HospitalResults
               key={result.top_prediction}
@@ -212,7 +212,7 @@ export default function Predictor() {
               initialCity={localStorage.getItem("carebot_city") || ""}
               onCityChange={(c) => localStorage.setItem("carebot_city", c)}
             />
-          </div>
+          </div>}
 
           <p className="text-xs text-slate-400 mt-5 border-t border-slate-200 pt-3">{result.disclaimer}</p>
         </div>

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { UploadCloud, ImageOff, AlertTriangle } from "lucide-react";
 import { imageApi } from "../services/api";
 
@@ -8,6 +8,8 @@ export default function ImageDetection() {
   const [result, setResult] = useState(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
+
+  useEffect(() => () => { if (preview) URL.revokeObjectURL(preview); }, [preview]);
 
   const handleFile = (f) => {
     if (!f) return;
@@ -21,6 +23,7 @@ export default function ImageDetection() {
     if (!file) return;
     setLoading(true);
     setError("");
+    setResult(null);
     try {
       const res = await imageApi.detect(file);
       setResult(res.data);
@@ -34,7 +37,7 @@ export default function ImageDetection() {
   return (
     <div className="max-w-2xl mx-auto px-4 py-10">
       <h1 className="text-2xl font-bold text-slate-900 mb-1">Image-Based Detection</h1>
-      <p className="text-slate-500 mb-6">Upload a photo for a preliminary skin condition assessment.</p>
+      <p className="text-slate-500 mb-6">Experimental skin image assessment, not a diagnosis. Your uploaded photo is processed without permanent storage.</p>
 
       <div className="card">
         <label
@@ -50,6 +53,7 @@ export default function ImageDetection() {
           </span>
           <input
             type="file"
+            disabled={loading}
             accept="image/jpeg,image/png,image/webp"
             className="hidden"
             onChange={(e) => handleFile(e.target.files[0])}

@@ -48,12 +48,15 @@ def get_current_user(
     try:
         payload = decode_access_token(token)
         user_id: str = payload.get("sub")
-        if user_id is None:
+        if not isinstance(user_id, str):
             raise credentials_exception
-    except JWTError:
+        user_id = int(user_id)
+        if user_id <= 0:
+            raise credentials_exception
+    except (JWTError, ValueError, TypeError):
         raise credentials_exception
 
-    user = db.query(models.User).filter(models.User.id == int(user_id)).first()
+    user = db.query(models.User).filter(models.User.id == user_id).first()
     if user is None:
         raise credentials_exception
     return user

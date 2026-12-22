@@ -12,6 +12,8 @@ services:
     environment:
       - DATABASE_URL=sqlite:////app/../database/carebot.db
       - FRONTEND_ORIGIN=http://localhost:5173
+      - CAREBOT_ENV=${CAREBOT_ENV:-development}
+      - SECRET_KEY=${SECRET_KEY:-}
     restart: unless-stopped
 
   frontend:

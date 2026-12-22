@@ -5,13 +5,11 @@ Primary path: a CNN fine-tuned on the SCIN dataset (real smartphone photos of
 skin conditions with dermatologist labels) by scripts/train_image_model.py,
 exported to ONNX and run here with onnxruntime (no PyTorch/TensorFlow needed).
 
-Fallback path (only if models/image_model/skin_cnn.onnx is missing): a
-transparent colour/texture heuristic. It is NOT a medical classifier and the
-API marks its results as placeholder.
+The legacy colour/texture heuristic remains for research only; the API never
+uses it as a substitute when the trained model is unavailable.
 
-Both paths also run simple image-quality checks (too dark, overexposed,
-blurry, not obviously skin) and report a warning instead of silently giving
-a confident answer on an unusable photo.
+The API rejects unusable images and uncertain predictions. Quality checks
+are simple, unvalidated heuristics rather than medical safety guarantees.
 """
 import io
 import json
@@ -57,6 +55,15 @@ RECOMMENDATIONS = {
 
 # Below this top-1 probability the result is presented as uncertain.
 LOW_CONFIDENCE = 0.35
+MAX_IMAGE_PIXELS = 20_000_000
+
+
+class ImageQualityError(ValueError):
+    """The image is unsuitable for assessment."""
+
+
+class ImageModelUnavailable(RuntimeError):
+    """The trained classifier is unavailable; never substitute a diagnosis heuristic."""
 
 _WORK_SIZE = 160  # heuristic analysis resolution
 
@@ -68,7 +75,7 @@ _cnn_checked = False
 
 def _try_load_cnn():
     """Load models/image_model/skin_cnn.onnx (+ config.json) with onnxruntime.
-    Returns the session, or None to use the heuristic fallback."""
+    Returns the session, or None if the trained model is unavailable."""
     global _cnn, _cnn_cfg, _cnn_checked
     if _cnn_checked:
         return _cnn
@@ -77,7 +84,7 @@ def _try_load_cnn():
     model_dir = settings.MODELS_DIR / "image_model"
     model_file, cfg_file = model_dir / "skin_cnn.onnx", model_dir / "config.json"
     if not (model_file.exists() and cfg_file.exists()):
-        log.warning("No trained skin CNN at %s - using the placeholder heuristic.", model_file)
+        log.warning("No trained skin CNN at %s.", model_file)
         return None
     try:
         import onnxruntime as ort
@@ -85,14 +92,19 @@ def _try_load_cnn():
         _cnn_cfg = json.loads(cfg_file.read_text(encoding="utf-8"))
         _cnn = ort.InferenceSession(str(model_file), providers=["CPUExecutionProvider"])
     except Exception:
-        log.exception("Failed to load the skin CNN - using the placeholder heuristic.")
+        log.exception("Failed to load the skin CNN.")
         _cnn = None
     return _cnn
 
 
 def _open_image(image_bytes: bytes) -> Image.Image:
     """Decode and apply the EXIF orientation phones store photos with."""
-    return ImageOps.exif_transpose(Image.open(io.BytesIO(image_bytes))).convert("RGB")
+    with Image.open(io.BytesIO(image_bytes)) as img:
+        if img.format not in {"JPEG", "PNG", "WEBP"}:
+            raise ImageQualityError("Please upload a JPEG, PNG or WEBP image.")
+        if img.width * img.height > MAX_IMAGE_PIXELS or min(img.size) < 64:
+            raise ImageQualityError("Use an image between 64 pixels per side and 20 megapixels.")
+        return ImageOps.exif_transpose(img).convert("RGB")
 
 
 # --- feature extraction --------------------------------------------------------
@@ -253,12 +265,18 @@ def _classify_with_cnn(cnn, image_bytes: bytes) -> dict:
 
 
 def classify_image(image_bytes: bytes) -> dict:
-    """Classify a skin image with the trained CNN (models/image_model/), or the
-    placeholder heuristic if no trained model is installed."""
+    """Reject unsuitable inputs and fail closed when the trained CNN is unavailable."""
+    warning = _quality_warning(_extract_features(image_bytes))
+    if warning:
+        raise ImageQualityError(warning)
     cnn = _try_load_cnn()
-    if cnn is not None:
-        try:
-            return _classify_with_cnn(cnn, image_bytes)
-        except Exception:
-            log.exception("Skin CNN inference failed - falling back to the heuristic.")
-    return _classify_heuristic(image_bytes)
+    if cnn is None:
+        raise ImageModelUnavailable("The trained skin model is unavailable.")
+    try:
+        result = _classify_with_cnn(cnn, image_bytes)
+    except Exception as exc:
+        log.exception("Skin CNN inference failed.")
+        raise ImageModelUnavailable("The skin model could not complete the assessment.") from exc
+    if result["confidence"] / 100 < LOW_CONFIDENCE:
+        raise ImageQualityError("The model is too uncertain to provide a reliable result. A clinician can assess the image.")
+    return result

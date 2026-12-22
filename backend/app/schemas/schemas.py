@@ -39,7 +39,7 @@ class Token(BaseModel):
 # Disease Prediction
 # ---------------------------------------------------------------------------
 class PredictRequest(BaseModel):
-    symptoms: List[str] = Field(..., min_length=1, description="List of symptom identifiers")
+    symptoms: List[str] = Field(..., min_length=1, max_length=277, description="List of symptom identifiers")
     age: Optional[int] = Field(None, ge=0, le=120, description="Age in years (optional, improves accuracy)")
     sex: Optional[Literal["male", "female"]] = Field(None, description="Biological sex (optional)")
 
@@ -90,8 +90,8 @@ class PredictResponse(BaseModel):
 # Chatbot
 # ---------------------------------------------------------------------------
 class ChatRequest(BaseModel):
-    message: str
-    session_id: Optional[str] = None
+    message: str = Field(..., min_length=1, max_length=4000)
+    session_id: Optional[str] = Field(None, min_length=1, max_length=64)
 
 
 class ChatResponse(BaseModel):

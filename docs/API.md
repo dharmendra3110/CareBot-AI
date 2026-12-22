@@ -69,9 +69,10 @@ Sending `"Start a new check"` (or `restart` / `reset`) clears the session.
 
 `ImageDetectResponse`: `predicted_class`, `confidence` (%), `predictions`
 (top 3 `{label, confidence}` out of 8 classes), `recommendation`,
-`quality_warning` (photo too dark, overexposed, blurry or not skin, or the
-model's confidence below 35%), `is_placeholder_model` (`true` only if the CNN
-is missing and the colour/texture heuristic fallback ran) and `note`.
+`quality_warning`, `is_placeholder_model` (false for trained model responses)
+and `note`. Unsuitable or low-confidence images return HTTP 422; the absence
+or failure of the trained CNN returns HTTP 503. Images and results are not
+permanently saved. See [Safety and testing](SAFETY_AND_TESTING.md).
 
 ## Dashboard / History / Reports
 

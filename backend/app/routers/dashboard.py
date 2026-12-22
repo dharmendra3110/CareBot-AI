@@ -1,8 +1,7 @@
 """User dashboard analytics endpoint (Module 5)."""
 import json
-from collections import Counter
-
 from fastapi import APIRouter, Depends
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from app import models
@@ -18,15 +17,17 @@ def get_dashboard(
     db: Session = Depends(get_db),
     current_user: models.User = Depends(get_current_user),
 ):
+    history = db.query(models.PredictionHistory).filter(models.PredictionHistory.user_id == current_user.id)
     records = (
-        db.query(models.PredictionHistory)
-        .filter(models.PredictionHistory.user_id == current_user.id)
+        history
         .order_by(models.PredictionHistory.created_at.desc())
+        .limit(30)
         .all()
     )
 
-    disease_frequency = Counter(r.top_prediction for r in records)
-    risk_breakdown = Counter(r.risk_level for r in records)
+    total = history.count()
+    disease_frequency = dict(history.with_entities(models.PredictionHistory.top_prediction, func.count()).group_by(models.PredictionHistory.top_prediction).all())
+    risk_breakdown = dict(history.with_entities(models.PredictionHistory.risk_level, func.count()).group_by(models.PredictionHistory.risk_level).all())
     confidence_trend = [
         {"date": r.created_at.isoformat(), "confidence": r.confidence, "disease": r.top_prediction}
         for r in reversed(records[:30])
@@ -45,7 +46,7 @@ def get_dashboard(
         ))
 
     return DashboardResponse(
-        total_predictions=len(records),
+        total_predictions=total,
         disease_frequency=dict(disease_frequency),
         risk_breakdown=dict(risk_breakdown),
         confidence_trend=confidence_trend,

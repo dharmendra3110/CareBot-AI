@@ -1,7 +1,7 @@
 """Prediction history endpoint (Module 5)."""
 import json
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Query
 from sqlalchemy.orm import Session
 
 from app import models
@@ -16,7 +16,7 @@ router = APIRouter(tags=["History"])
 def get_history(
     db: Session = Depends(get_db),
     current_user: models.User = Depends(get_current_user),
-    limit: int = 50,
+    limit: int = Query(50, ge=1, le=100),
 ):
     records = (
         db.query(models.PredictionHistory)

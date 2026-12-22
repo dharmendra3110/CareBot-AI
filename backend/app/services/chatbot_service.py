@@ -459,6 +459,7 @@ def handle_message(message: str, state: Optional[dict] = None) -> dict:
     question with quick replies, and a final prediction when the check ends.
     """
     state = {**new_state(), **(state or {})}
+    from app.services.safety_service import EMERGENCY_MESSAGE, has_red_flag
     normalized = _normalize(message)
     pending = state.get("pending")
 
@@ -467,15 +468,12 @@ def handle_message(message: str, state: Optional[dict] = None) -> dict:
 
     present, denied = extract_symptom_mentions(message)
 
-    if is_emergency(message):
+    if state.get("emergency") or is_emergency(message) or has_red_flag(present):
         state["positives"] = sorted(set(state["positives"]) | set(present))
         state["pending"] = None
+        state["emergency"] = True
         return _result(
-            "Some of what you're describing can be a medical emergency (e.g. chest pain or difficulty "
-            "breathing). Please call your local emergency number or go to the nearest emergency room "
-            "right away. If you are safe and want to continue, I can ask a few questions about your "
-            "symptoms - or tap \"Show results now\".",
-            state, quick_replies=["Show results now"])
+            EMERGENCY_MESSAGE, state, quick_replies=QUICK_REPLIES_DONE)
 
     if not pending and not present and not denied:
         if any(_contains(normalized, g) for g in GREETINGS) and len(normalized.split()) <= 4:
@@ -491,6 +489,9 @@ def handle_message(message: str, state: Optional[dict] = None) -> dict:
     ack = ""
     if pending and answer in ("yes", "no", "unsure"):
         bucket = {"yes": "positives", "no": "negatives", "unsure": "unsure"}[answer]
+        for other in ("positives", "negatives", "unsure"):
+            if other != bucket:
+                state[other] = sorted(set(state[other]) - {pending})
         state[bucket] = sorted(set(state[bucket]) | {pending})
         state["asked"] = state["asked"] + [pending]
         state["n_questions"] += 1
@@ -499,10 +500,13 @@ def handle_message(message: str, state: Optional[dict] = None) -> dict:
 
     # Extra symptoms volunteered in the same message ("no, but my head hurts").
     if present or denied:
-        state["positives"] = sorted(set(state["positives"]) | set(present))
+        # A later explicit correction supersedes the earlier answer. Keep
+        # confirmed, denied and uncertain findings mutually exclusive.
+        state["positives"] = sorted((set(state["positives"]) - set(denied)) | set(present))
         state["negatives"] = sorted(
             f for f in (set(state["negatives"]) | set(denied)) - set(state["positives"])
             if not _implies(f, state["positives"]))
+        state["unsure"] = sorted(set(state["unsure"]) - set(present) - set(denied))
         if state.get("pending") in set(present) | set(denied):
             state["asked"] = state["asked"] + [state["pending"]]
             state["n_questions"] += 1
@@ -510,6 +514,11 @@ def handle_message(message: str, state: Optional[dict] = None) -> dict:
         if not ack:
             ack = f"Thanks - I've noted {_pretty(present)}." if present else "Got it."
         state["finished"] = False
+
+    if has_red_flag(state["positives"]):
+        state["emergency"] = True
+        state["pending"] = None
+        return _result(EMERGENCY_MESSAGE, state, quick_replies=QUICK_REPLIES_DONE)
 
     if state.get("pending") and answer is None and not present and not denied:
         q = inquiry_service.question_for(state["pending"])

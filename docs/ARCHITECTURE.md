@@ -41,9 +41,9 @@
 5. **Image detection** (`image_service.py`) runs a ConvNeXt-Tiny CNN
    fine-tuned on SCIN smartphone photos (plus Fitzpatrick17k images) and
    exported to ONNX (`models/image_model/skin_cnn.onnx`). It runs with
-   onnxruntime and test-time mirror augmentation. If the model is missing, a
-   transparent colour/texture heuristic runs instead and the response is
-   marked `is_placeholder_model: true`.
+   onnxruntime and test-time mirror augmentation. Unsuitable images are
+   rejected; if the trained model is unavailable, the API returns 503 rather
+   than substituting a heuristic. Photos and results are processed transiently.
 6. **Hospital locator** (`hospital_service.py`) geocodes the city and searches
    for real hospitals and clinics through OpenStreetMap's Nominatim API. Its
    search box widens from 3 to 8 to 20 km until it finds enough results.

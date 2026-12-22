@@ -22,6 +22,7 @@ import joblib
 import numpy as np
 
 from app.core.config import settings
+from app.services.safety_service import EMERGENCY_MESSAGE, has_red_flag
 
 _model = None          # "mlp" or the sklearn estimator; also the "loaded" flag
 _mlp: dict = {}        # MLP weights + config when the deep model is in use
@@ -227,6 +228,19 @@ def _risk_level(predictions: List[dict]) -> str:
     return ["Low", "Medium", "High"][level]
 
 
+def assess_disease(symptoms: List[str], age=None, sex=None) -> dict:
+    """User-facing screening before model inference; offline scoring stays unchanged."""
+    normalized = [s.strip().lower().replace(" ", "_") for s in symptoms]
+    if has_red_flag(normalized):
+        return {
+            "predictions": [], "top_prediction": "Assessment deferred",
+            "risk_level": "High", "description": EMERGENCY_MESSAGE,
+            "precautions": [EMERGENCY_MESSAGE], "home_remedies": [],
+            "specialty": "Emergency Medicine",
+        }
+    return predict_disease(symptoms, age=age, sex=sex)
+
+
 def predict_disease(
     symptoms: List[str],
     top_k: int = 3,
@@ -251,9 +265,9 @@ def predict_disease(
         return {
             "predictions": [],
             "top_prediction": "Unknown",
-            "risk_level": "Low",
+            "risk_level": "Unknown",
             "description": "No recognized symptoms were provided. Please select from the known symptom list.",
-            "precautions": ["Try describing your symptoms differently or select from the suggested list."],
+            "precautions": ["An assessment is not possible from these inputs. Select recognized symptoms or consult a healthcare professional."],
             "home_remedies": [],
             "specialty": "General Medicine",
         }
